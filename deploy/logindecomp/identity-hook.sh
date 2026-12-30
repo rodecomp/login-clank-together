@@ -1,5 +1,5 @@
 #!/bin/sh
-# Every commit of zonedecomp carries the project identity. Installed as
+# Every commit of logindecomp carries the project identity. Installed as
 #   pre-receive.d/identity  in the Forgejo repository (nothing else gets in, also not from GitHub)
 #   pre-push                in the coordinator's repo and the sync's (nothing else goes out)
 # GitHub runs no hooks of ours: what reaches it goes through the sync's pre-push.

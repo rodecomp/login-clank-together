@@ -1,27 +1,27 @@
-name: zonedecomp
+name: logindecomp
 services:
   web:
-    image: zonedecomp/server:local
+    image: logindecomp/server:local
     build:
       context: ../..
       dockerfile: deploy/rodecomp/Dockerfile
-    command: [start, web, --data, /var/lib/docker/volumes/zonedecomp_data_0323/_data]
+    command: [start, web, --data, /var/lib/docker/volumes/logindecomp_data/_data]
     environment:
       TD_GIT_AUTHOR_NAME: ragnarok-clanker
       TD_GIT_AUTHOR_EMAIL: ragnarok-clanker
     volumes:
-      - data:/var/lib/docker/volumes/zonedecomp_data_0323/_data
+      - data:/var/lib/docker/volumes/logindecomp_data/_data
       - accounts:/var/lib/clank-accounts
     restart: unless-stopped
     init: true
   worker:
-    image: zonedecomp/server:local
-    command: [start, worker, --data, /var/lib/docker/volumes/zonedecomp_data_0323/_data]
+    image: logindecomp/server:local
+    command: [start, worker, --data, /var/lib/docker/volumes/logindecomp_data/_data]
     environment:
       TD_GIT_AUTHOR_NAME: ragnarok-clanker
       TD_GIT_AUTHOR_EMAIL: ragnarok-clanker
     volumes:
-      - data:/var/lib/docker/volumes/zonedecomp_data_0323/_data
+      - data:/var/lib/docker/volumes/logindecomp_data/_data
       - accounts:/var/lib/clank-accounts
       - /var/run/docker.sock:/var/run/docker.sock
     restart: unless-stopped
@@ -30,7 +30,7 @@ services:
   proxy:
     image: caddy:2-alpine
     ports:
-      - "127.0.0.1:19590:8080"
+      - "127.0.0.1:19591:8080"
     volumes:
       - ./caddy:/etc/caddy:ro
     depends_on:
@@ -42,10 +42,10 @@ services:
     environment:
       USER_UID: "1000"
       USER_GID: "1000"
-      FORGEJO__server__ROOT_URL: "https://zone.rodecomp.online/git/"
-      FORGEJO__server__DOMAIN: "zone.rodecomp.online"
+      FORGEJO__server__ROOT_URL: "https://login.rodecomp.online/git/"
+      FORGEJO__server__DOMAIN: "login.rodecomp.online"
       FORGEJO__server__DISABLE_SSH: "false"
-      FORGEJO__server__SSH_PORT: "2222"
+      FORGEJO__server__SSH_PORT: "2223"
       FORGEJO__server__SSH_LISTEN_PORT: "22"
       FORGEJO__server__SSH_DOMAIN: "192.168.1.77"
       FORGEJO__server__OFFLINE_MODE: "true"
@@ -67,19 +67,19 @@ services:
       FORGEJO__cron_0X2E_archive_cleanup__SCHEDULE: "@every 1h"
       FORGEJO__cron_0X2E_archive_cleanup__OLDER_THAN: "1h"
     ports:
-      - "2222:22"
+      - "2223:22"
     volumes:
       - forgejo:/data
     restart: unless-stopped
   # Fast-forward-only two-way sync with GitHub, triggered by webhooks on /hooks/sync.
   sync:
     build: ../rodecomp/sync
-    image: zonedecomp/sync:local
+    image: logindecomp/sync:local
     environment:
       # One repo per line: <name> <github url> <forgejo url>; deploy key: secrets/<name>_sync.
       SYNC_REPOS: |
-        zonedecomp git@github.com:rodecomp/zonedecomp.git http://forgejo:3000/clank/zonedecomp.git
-        zone-clank-together git@github.com:rodecomp/zone-clank-together.git http://forgejo:3000/clank/zone-clank-together.git
+        logindecomp git@github.com:rodecomp/logindecomp.git http://forgejo:3000/clank/logindecomp.git
+        login-clank-together git@github.com:rodecomp/login-clank-together.git http://forgejo:3000/clank/login-clank-together.git
     volumes:
       - ./secrets:/secrets:ro
       - sync:/work
@@ -88,12 +88,12 @@ services:
     restart: unless-stopped
 volumes:
   data:
-    name: zonedecomp_data_0323
+    name: logindecomp_data
     external: true
   # Accounts and credits shared by the sites (src/server/shared-accounts.js).
   accounts:
     name: clank_accounts
     external: true
   forgejo:
-    name: zonedecomp_forgejo
+    name: logindecomp_forgejo
   sync:

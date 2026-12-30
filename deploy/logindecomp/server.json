@@ -3,23 +3,23 @@
     "host": "0.0.0.0",
     "port": 8080
   },
-  "publicUrl": "https://zone.rodecomp.online",
+  "publicUrl": "https://login.rodecomp.online",
   "accounts": {
     "file": "/var/lib/clank-accounts/accounts.sqlite",
-    "site": "zonedecomp-0323"
+    "site": "logindecomp"
   },
-  "verifyConcurrency": 3,
+  "verifyConcurrency": 1,
   "peerReviewFirstAt": 500,
   "remoteChecks": false,
   "buildTimeoutMs": 300000,
   "runners": {
-    "zone-vc1416": {
+    "login-vc1416": {
       "type": "docker",
       "image": "rodecomp/compiler:zone-vc1416-27030-wibo64",
       "wine": "wibo32",
       "toolchainRoot": "Z:\\opt\\toolchain",
-      "jobVolume": "zonedecomp_data_0323",
-      "jobVolumeRoot": "/var/lib/docker/volumes/zonedecomp_data_0323/_data",
+      "jobVolume": "logindecomp_data",
+      "jobVolumeRoot": "/var/lib/docker/volumes/logindecomp_data/_data",
       "memory": "3g",
       "cpus": 4,
       "jobs": 4
@@ -28,12 +28,12 @@
   "allowUnsandboxedRunners": false,
   "distributeTarget": true,
   "pushRemote": "forgejo",
-  "gitCloneUrl": "https://zone.rodecomp.online/git/clank/zonedecomp.git",
-  "gitWebUrl": "https://zone.rodecomp.online/git/clank/zonedecomp",
+  "gitCloneUrl": "https://login.rodecomp.online/git/clank/logindecomp.git",
+  "gitWebUrl": "https://login.rodecomp.online/git/clank/logindecomp",
   "trustProxy": true,
   "ghidraHome": "/opt/ghidra/ghidra_12.2_PUBLIC",
   "ghidraJavaHome": "/opt/java/openjdk",
-  "ghidraMaxMem": "4G",
+  "ghidraMaxMem": "2G",
   "submitsPerHour": 300,
   "maxLeasedTasks": 70,
   "maxQueuedBatches": 70,

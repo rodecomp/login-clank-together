@@ -1,0 +1,5 @@
+services:
+  web:
+    image: logindecomp/server:project-names-44336e0
+  worker:
+    image: logindecomp/server:project-names-44336e0

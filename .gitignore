@@ -7,4 +7,4 @@ logs/
 # Deployment credentials (sync deploy key, Forgejo token, webhook secret)
 deploy/rodecomp/secrets/
 deploy/rodecomp/compose.override.yaml.* 
-deploy/zonedecomp/secrets/
+deploy/logindecomp/secrets/
