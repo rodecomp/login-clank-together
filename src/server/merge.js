@@ -49,6 +49,7 @@ export class Merger {
   finishMatchedTasks() {
     const rows = this.store.all(`SELECT DISTINCT t.symbol_id FROM tasks t JOIN func_status fs ON fs.symbol_id = t.symbol_id
       WHERE t.state IN ('open', 'needs_cleanup', 'hard') AND fs.status IN ('exact', 'match_unresolved')`);
+    if (!rows.length) return 0;
     let n = 0;
     this.store.tx(() => {
       for (const r of rows) n += finishMatched(this.store, r.symbol_id, `${r.symbol_id} already matches on main; this attempt is no longer needed`);
@@ -221,6 +222,8 @@ export class Merger {
       this.finishSkips();
       this.returnUnmergeable();
       this.settleInactive();
+      // A returned batch puts its tasks back to work, also those main already matches.
+      this.finishMatchedTasks();
     }
     const started = [];
     // A successful idle sync grants one bounded merge cohort even if the web process queued

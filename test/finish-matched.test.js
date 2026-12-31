@@ -29,3 +29,27 @@ test('tasks of functions main already builds byte-identical are closed; their se
   assert.equal(state(review), 'peer_review', 'work on its way is left to its own outcome');
   assert.equal(merger.finishMatchedTasks(), 0);
 });
+
+test('a batch returned while the worker runs leaves no task open for a function main already matches', async (t) => {
+  const store = new Store(':memory:');
+  t.after(() => store.db.close());
+  const user = Number(store.run(`INSERT INTO users (name, role, status, created_at) VALUES ('a', 'contributor', 'active', ?)`, now()).lastInsertRowid);
+  const batch = Number(store.run(`INSERT INTO batches (user_id, base_commit, files_json, state, result_json, created_at) VALUES (?, 'b', '{}', 'open', '{"noSplit":"merges as a whole"}', ?)`, user, now()).lastInsertRowid);
+  const fn = (id, status, attemptState) => {
+    store.run(`INSERT INTO symbols (id, kind, created_at) VALUES (?, 'function', ?)`, id, now());
+    const task = Number(store.run(`INSERT INTO tasks (symbol_id, state, updated_at) VALUES (?, 'approved', ?)`, id, now()).lastInsertRowid);
+    store.run(`INSERT INTO func_status (symbol_id, file, status, score, commit_hash, updated_at) VALUES (?, 'a.c', ?, 1, 'c', ?)`, id, status, now());
+    store.run(`INSERT INTO attempts (task_id, user_id, base_commit, files_json, state, batch_id, created_at) VALUES (?, ?, 'b', '{}', ?, ?, ?)`, task, user, attemptState, batch, now());
+    return task;
+  };
+  const exact = fn('fn_00001', 'exact', 'approved');
+  const differs = fn('fn_00002', 'mismatch', 'approved');
+  fn('fn_00003', 'mismatch', 'needs_cleanup');
+
+  const merger = new Merger({ store, project: {}, config: {}, verifier: { repositoryBlocked: true }, log: { info() {}, error() {} } });
+  await merger.pump();
+  const state = (id) => store.get('SELECT state FROM tasks WHERE id = ?', id).state;
+  assert.equal(store.get('SELECT state FROM batches WHERE id = ?', batch).state, 'returned');
+  assert.equal(state(exact), 'done');
+  assert.equal(state(differs), 'needs_cleanup', 'a function that still differs goes back to work');
+});
