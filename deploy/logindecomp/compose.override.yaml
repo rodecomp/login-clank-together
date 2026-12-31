@@ -1,5 +1,5 @@
 services:
   web:
-    image: logindecomp/server:matched-tasks-4fea85f
+    image: logindecomp/server:linked-status-f7ccec2
   worker:
-    image: logindecomp/server:matched-tasks-4fea85f
+    image: logindecomp/server:linked-status-f7ccec2
