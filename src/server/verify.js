@@ -24,7 +24,7 @@ import { className } from './grouping.js';
 import { now, hardReferenceConflicts, recordFunctionStatus } from './db.js';
 import { returnBatch, batchAttempts, settleBatch, holdFor, finishMatched, reopenAbandoned, AUTHOR_HOLD_MS } from './batches.js';
 import { analyzeInWorkers, bindGlobalsInWorkers } from './analyze.js';
-import { linkedLookup } from './linked.js';
+import { linkedLookup, linkedUnits } from './linked.js';
 import { foldedErrors } from '../shared/folded.js';
 import { virtualizedChanges } from '../shared/virtualized.js';
 import { x86InsnLength } from '../shared/x86len.js';
@@ -274,6 +274,12 @@ export class Verifier {
     }
     // Units a stopped worker still owed a second measurement (remeasureUnresolved).
     this.owedUnits = new Set(this.store.all(`SELECT DISTINCT file FROM func_status WHERE status = 'match_unresolved' AND file IS NOT NULL`).map((r) => r.file));
+    // And units whose kept copy of a finished function it had not measured yet.
+    const unmeasured = this.store.all(`SELECT symbol_id FROM tasks WHERE state = 'done' AND symbol_id NOT IN (SELECT symbol_id FROM func_status)`);
+    if (unmeasured.length) {
+      const linked = linkedUnits(this.store, this.project);
+      for (const { symbol_id: id } of unmeasured) if (linked.has(id)) this.owedUnits.add(linked.get(id));
+    }
     this.timer = setInterval(() => { try { this.pump(); } catch (e) { console.error(`verify pump: ${e.message}`); } }, 2000);
     this.pump();
   }
@@ -922,12 +928,15 @@ export class Verifier {
    * main, compiled again, resolves every reference (and can then prove EH handlers whose metadata
    * reaches those symbols). Measures the units that recorded such functions once more, and those
    * with a mismatch whose references became known the same way (compare.js namesReferences).
+   * Also measures the unit whose copy of a function the linker keeps, when the check did not compile
+   * it and the function has no status yet: bestResults records no other copy.
    * When main moves meanwhile the result is discarded: those units stay owed, and are measured with
    * the next merge's or once the lanes are idle.
    */
   async remeasureUnresolved(check, jobName) {
     const units = [...new Set([
       ...check.units.flatMap((u) => (u.compiled && u.functions.some((f) => f.status === STATUS.UNRESOLVED || f.namesReferences) ? [u.file] : [])),
+      ...this.unmeasuredLinkedUnits(check),
       ...(this.owedUnits ?? []),
     ])];
     this.owedUnits = new Set();
@@ -942,6 +951,22 @@ export class Verifier {
     }
     if (changed == null) for (const u of units) this.owedUnits.add(u);
     return changed ?? 0;
+  }
+
+  /** Units `check` did not compile that hold the linked copy of a function without any status. */
+  unmeasuredLinkedUnits(check) {
+    const compiled = new Set(check.units.filter((u) => u.compiled).map((u) => u.file));
+    const linkedOf = linkedLookup(this.store, this.project, check);
+    const units = new Set();
+    for (const u of check.units) {
+      if (!u.compiled) continue;
+      for (const f of u.functions) {
+        const owner = linkedOf(f.id, f.symbol ?? null);
+        if (!owner || compiled.has(owner) || units.has(owner)) continue;
+        if (!this.store.get('SELECT 1 FROM func_status WHERE symbol_id = ?', f.id)) units.add(owner);
+      }
+    }
+    return units;
   }
 
   remeasureOwed() {

@@ -126,6 +126,47 @@ test('a second measurement discarded because main moved is made again when the w
   assert.equal(calls.length, 2);
 });
 
+test('a merge that did not compile the linked copy of a new function measures it there', async (t) => {
+  const { store, dir, symbols: [id] } = await fixture(t);
+  const kept = 'src/kept.cpp';
+  const other = 'src/other.cpp';
+  const name = '?First@@YAXXZ';
+  const project = { compile: { units: { [kept]: {}, [other]: {} } } };
+  store.run('INSERT INTO unit_defs (unit, decorated) VALUES (?, ?), (?, ?)', kept, name, other, name);
+  const f = (status, score) => ({ id, symbol: name, status, score, relocations: [], size: { ours: 16, original: 16 } });
+  const unit = (file, fn) => ({ file, compiled: true, includes: [], bindings: {}, defined: [name], functions: [fn] });
+  const calls = [];
+  const worker = () => {
+    const v = new Verifier({ store, config: { dataDir: dir }, project, log: { info() {}, warn() {}, error() {} } });
+    v.repo = { head: () => 'one' };
+    v.inputsChanged = () => false;
+    v.check = async (_files, _job, { onlyUnits }) => {
+      calls.push(onlyUnits);
+      return { check: { units: onlyUnits.map((file) => unit(file, f('mismatch', 0.5))), annotationErrors: [] }, rec: { conflicts: [], unknown: [] } };
+    };
+    return v;
+  };
+  const merged = { units: [unit(other, f('exact', 1))] };
+  const row = () => ({ ...store.get('SELECT file, status FROM func_status WHERE symbol_id = ?', id) });
+
+  await worker().remeasureUnresolved(merged, 'merge-1');
+  assert.deepEqual(calls, [], 'a function that has a status costs no compile');
+  assert.deepEqual(row(), { file: 'src/functions.cpp', status: 'equivalent' });
+
+  store.run('DELETE FROM func_status WHERE symbol_id = ?', id);
+  await worker().remeasureUnresolved(merged, 'merge-2');
+  assert.deepEqual(calls, [[kept]]);
+  assert.deepEqual(row(), { file: kept, status: 'mismatch' }, 'the kept copy is recorded, not the better discarded one');
+
+  store.run('DELETE FROM func_status WHERE symbol_id = ?', id);
+  const restarted = worker();
+  restarted.start();
+  t.after(() => restarted.stop());
+  while (restarted.running) await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(calls, [[kept], [kept]], 'a gap left by a stopped worker is measured after a restart');
+  assert.deepEqual(row(), { file: kept, status: 'mismatch' });
+});
+
 test('an owed unit that does not build leaves the others owed', async (t) => {
   const { store, dir } = await fixture(t);
   const v = new Verifier({ store, config: { dataDir: dir }, project: {}, log: { info() {}, error() {} } });
