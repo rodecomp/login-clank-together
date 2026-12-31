@@ -1,5 +1,5 @@
 services:
   web:
-    image: logindecomp/server:compile-cache-530d374
+    image: logindecomp/server:matched-tasks-4fea85f
   worker:
-    image: logindecomp/server:compile-cache-530d374
+    image: logindecomp/server:matched-tasks-4fea85f
