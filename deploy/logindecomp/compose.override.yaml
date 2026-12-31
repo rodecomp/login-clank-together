@@ -1,5 +1,5 @@
 services:
   web:
-    image: logindecomp/server:config-reshape-8a098dc
+    image: logindecomp/server:compile-cache-530d374
   worker:
-    image: logindecomp/server:config-reshape-8a098dc
+    image: logindecomp/server:compile-cache-530d374
