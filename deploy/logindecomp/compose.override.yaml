@@ -1,5 +1,5 @@
 services:
   web:
-    image: logindecomp/server:project-names-44336e0
+    image: logindecomp/server:config-reshape-8a098dc
   worker:
-    image: logindecomp/server:project-names-44336e0
+    image: logindecomp/server:config-reshape-8a098dc
