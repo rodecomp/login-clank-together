@@ -1,5 +1,5 @@
 services:
   web:
-    image: logindecomp/server:placeholder-paths-64b2c30
+    image: logindecomp/server:winsock-import-8d213f7
   worker:
-    image: logindecomp/server:placeholder-paths-64b2c30
+    image: logindecomp/server:winsock-import-8d213f7
