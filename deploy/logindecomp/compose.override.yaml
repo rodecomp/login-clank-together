@@ -1,5 +1,5 @@
 services:
   web:
-    image: logindecomp/server:linked-status-f7ccec2
+    image: logindecomp/server:placeholder-paths-64b2c30
   worker:
-    image: logindecomp/server:linked-status-f7ccec2
+    image: logindecomp/server:placeholder-paths-64b2c30
