@@ -160,6 +160,21 @@ namespace std {
 __declspec(noreturn) void __cdecl _Xlength_error(const char* s) { for (;;) td_sink(s); }
 __declspec(noreturn) void __cdecl _Xout_of_range(const char* s) { for (;;) td_sink(s); }
 }
+extern "C" void* __cdecl malloc(size_type n) { td_sink(&n); return 0; }
+extern "C" void __cdecl free(void* p) { td_sink(p); }
+#pragma function(memcpy)
+extern "C" void* __cdecl memcpy(void* d, const void* s, size_type n) { td_sink(d); td_sink(s); td_sink(&n); return d; }
+extern "C" void __cdecl __std_exception_copy(const void* a, void* b) { td_sink(a); td_sink(b); }
+extern "C" void __cdecl __std_exception_destroy(void* a) { td_sink(a); }
+void* __cdecl operator new[](size_type n) { td_sink(&n); return 0; }
+void __cdecl operator delete[](void* p) noexcept { td_sink(p); }
+void __cdecl operator delete[](void* p, size_type) noexcept { td_sink(p); }
+void __stdcall __ehvec_ctor(void* p, size_type, size_type, void (__thiscall*)(void*), void (__thiscall*)(void*)) { td_sink(p); }
+void __stdcall __ehvec_dtor(void* p, size_type, size_type, void (__thiscall*)(void*)) { td_sink(p); }
+extern "C" void __cdecl _Init_thread_header(int* p) { td_sink(p); }
+extern "C" void __cdecl _Init_thread_footer(int* p) { td_sink(p); }
+extern "C" int __cdecl atexit(void (__cdecl* f)()) { td_sink((const void*)f); return 0; }
+extern "C" int __cdecl _purecall() { td_sink(0); return 0; }
 extern "C" __declspec(noreturn) void __cdecl __report_rangecheckfailure() { for (;;) td_sink(0); }
 extern "C" __declspec(noreturn) void __cdecl _invalid_parameter_noinfo_noreturn() { for (;;) td_sink(0); }
 `;
@@ -196,8 +211,11 @@ export function ltcgPlan({ project, file, cflags, ltcg, out, toPath, roots, exis
   key.push(...runtimeFlags, LTCG_RUNTIME);
   steps.push({ tool: 'cl', args: [...runtimeFlags, `/Fo${toPath(`${out}.ltcg${steps.length}.obj`)}`, toPath(runtime.file)] });
   // Nothing runs the image: unresolved externals are expected (/FORCE). Folding or dropping
-  // functions would lose code to compare.
-  const link = ['/NOLOGO', '/LTCG', '/DLL', '/NOENTRY', '/NODEFAULTLIB', '/OPT:NOREF,NOICF', '/INCREMENTAL:NO', '/FORCE'];
+  // functions would lose code to compare. A unit with `ltcgRoots` names the functions the rest of
+  // the program uses: they keep their calling convention and arguments, and unused copies are dropped.
+  const keptNames = project.compile.ltcgRoots?.[file];
+  const keep = keptNames ? ['/OPT:REF,NOICF', ...keptNames.map((name) => `/INCLUDE:${name}`)] : ['/OPT:NOREF,NOICF'];
+  const link = ['/NOLOGO', '/LTCG', '/DLL', '/NOENTRY', '/NODEFAULTLIB', ...keep, '/INCREMENTAL:NO', '/FORCE'];
   key.push(...link);
   steps.push({ tool: 'link', args: [...link, `/LTCGOUT:${toPath(out + '.iobj')}`, `/OUT:${toPath(out + '.dll')}`, ...steps.map((_, i) => toPath(`${out}.ltcg${i}.obj`))] });
   return { steps, key, deps, runtime };

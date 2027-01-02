@@ -232,6 +232,11 @@ Units that were built with `/GL` too go in `gl`, a list of files in the same `da
 they are linked with an `ltcg` unit they are compiled with `/GL`, so the linker can use what it learns
 from their code (registers a callee keeps, arguments it ignores). Their own results do not change.
 
+`ltcgRoots` maps an `ltcg` unit to the decorated names of its functions that the rest of the program
+uses. They are linked with `/INCLUDE`, so they keep their calling convention and arguments, and with
+`/OPT:REF`, so a function that is neither listed nor used is dropped and reported as missing. Without
+it, every function is kept. Add it only where `td check` shows that no function scores lower.
+
 ### Shape-specific compilers
 
 In the project's `data/compile.json`, `shapeToolchains` maps a shape index to a named runner.

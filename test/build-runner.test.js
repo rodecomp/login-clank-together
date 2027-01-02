@@ -204,6 +204,15 @@ test('a companion listed in gl joins the link with /GL, and its own result stays
   assert.equal(fs.readFileSync(b.obj, 'utf8'), 'b.cpp');
 });
 
+test('ltcgRoots keeps the named functions of an ltcg unit and drops unused ones', async (t) => {
+  const writeKept = `fs.writeFileSync('out/' + name(opt('/LTCGOUT:')), args.filter((a) => /^[/](OPT|INCLUDE):/.test(a)).join(' '));`;
+  const { project, compile } = ltcgFixture(t, writeKept);
+  const kept = async () => fs.readFileSync((await compile(['a.cpp']))[0].obj, 'utf8');
+  assert.equal(await kept(), '/OPT:NOREF,NOICF');
+  project.compile.ltcgRoots = { 'a.cpp': ['?f@@YAXXZ', '?g@@YAXXZ'] };
+  assert.equal(await kept(), '/OPT:REF,NOICF /INCLUDE:?f@@YAXXZ /INCLUDE:?g@@YAXXZ');
+});
+
 test('an ltcg unit does not define the functions its /GL companions bring into its object', () => {
   const listing = { procs: [{ symbol: '?own@@YAXXZ' }, { symbol: '?shared@@YAXXZ' }] };
   const unit = { defined: ['?own@@YAXXZ', '?shared@@YAXXZ', '?companion@@YAXXZ'], strong: ['?own@@YAXXZ', '?companion@@YAXXZ'], needed: ['_memcpy'] };
