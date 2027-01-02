@@ -167,7 +167,8 @@ extern "C" __declspec(noreturn) void __cdecl _invalid_parameter_noinfo_noreturn(
 /**
  * The extra steps of a unit built with link-time code generation (compile.json `ltcg`): its code only
  * exists once the linker generates it, and depends on the objects it is linked with. The unit is
- * compiled again with /GL, its companions as they always are, and the linker writes the generated
+ * compiled again with /GL, its companions as they always are (those in compile.json `gl` with /GL too:
+ * the linker then sees into them when it generates the unit), and the linker writes the generated
  * code as an ordinary object (/LTCGOUT) that replaces the unit's own. The plain compile before these
  * steps still supplies the listing. Null for an ordinary unit.
  *   steps  [{ tool: 'cl' | 'link', args }], in order
@@ -186,7 +187,7 @@ export function ltcgPlan({ project, file, cflags, ltcg, out, toPath, roots, exis
     const prelude = unitPrelude(project, src, exists);
     if (i) deps.push(src, ...(prelude ? [prelude] : []));
     const args = [...settings.cflags.map((f) => fillPlaceholders(f, roots)), ...project.includeDirs.map((d) => `/I${toPath(d)}`),
-      ...(prelude ? [`/FI${toPath(prelude)}`] : []), '/showIncludes', '/Z7', ...(i ? [] : ['/GL'])];
+      ...(prelude ? [`/FI${toPath(prelude)}`] : []), '/showIncludes', '/Z7', ...(i && !project.compile.gl?.includes(src) ? [] : ['/GL'])];
     key.push(...args, toPath(src));
     return { tool: 'cl', args: [...args, `/Fo${toPath(`${out}.ltcg${i}.obj`)}`, toPath(src)] };
   });

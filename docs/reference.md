@@ -228,6 +228,10 @@ another calling convention or lose arguments. All of them must use the same tool
 `link.exe` beside `cl.exe`. A listed unit's own results do not change. Mismatches of an `ltcg` unit show
 no instruction text, and its `__LINE__` immediates are compared as they are.
 
+Units that were built with `/GL` too go in `gl`, a list of files in the same `data/compile.json`. Where
+they are linked with an `ltcg` unit they are compiled with `/GL`, so the linker can use what it learns
+from their code (registers a callee keeps, arguments it ignores). Their own results do not change.
+
 ### Shape-specific compilers
 
 In the project's `data/compile.json`, `shapeToolchains` maps a shape index to a named runner.

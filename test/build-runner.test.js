@@ -195,6 +195,15 @@ test('an ltcg unit is judged by the object its link generates, and depends on it
   assert.equal(b.ltcg, undefined);
 });
 
+test('a companion listed in gl joins the link with /GL, and its own result stays an ordinary compile', async (t) => {
+  const { project, compile } = ltcgFixture(t, writeIobj);
+  project.compile.gl = ['b.cpp'];
+  const [a, b] = await compile(['a.cpp', 'b.cpp']);
+  assert.equal(a.ok, true, a.log);
+  assert.equal(fs.readFileSync(a.obj, 'utf8'), 'a.cpp:GL,b.cpp:GL,a_cpp.ltcgrt.cpp');
+  assert.equal(fs.readFileSync(b.obj, 'utf8'), 'b.cpp');
+});
+
 test('an ltcg unit fails when a companion does not compile or the link generates no object', async (t) => {
   const broken = ltcgFixture(t, writeIobj);
   broken.project.compile.ltcg['a.cpp'] = ['broken.cpp'];
