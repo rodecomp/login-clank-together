@@ -1,5 +1,5 @@
 services:
   web:
-    image: logindecomp/server:winsock-import-8d213f7
+    image: logindecomp/server:ltcg-ed10faa
   worker:
-    image: logindecomp/server:winsock-import-8d213f7
+    image: logindecomp/server:ltcg-ed10faa
