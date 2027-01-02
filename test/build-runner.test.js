@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { compileUnits, dockerDeadlineMs, outputBase, resolveCompileRunner, run } from '../src/shared/build.js';
-import { analyzeCompiled, summarizeCheck } from '../src/shared/check.js';
+import { analyzeCompiled, ownDefinitions, summarizeCheck } from '../src/shared/check.js';
 import { unitSettings } from '../src/shared/project.js';
 import { writeEditorCompileDb } from '../src/client/ops.js';
 
@@ -202,6 +202,16 @@ test('a companion listed in gl joins the link with /GL, and its own result stays
   assert.equal(a.ok, true, a.log);
   assert.equal(fs.readFileSync(a.obj, 'utf8'), 'a.cpp:GL,b.cpp:GL,a_cpp.ltcgrt.cpp');
   assert.equal(fs.readFileSync(b.obj, 'utf8'), 'b.cpp');
+});
+
+test('an ltcg unit does not define the functions its /GL companions bring into its object', () => {
+  const listing = { procs: [{ symbol: '?own@@YAXXZ' }, { symbol: '?shared@@YAXXZ' }] };
+  const unit = { defined: ['?own@@YAXXZ', '?shared@@YAXXZ', '?companion@@YAXXZ'], strong: ['?own@@YAXXZ', '?companion@@YAXXZ'], needed: ['_memcpy'] };
+  assert.deepEqual(ownDefinitions(unit, listing), {
+    defined: ['?own@@YAXXZ', '?shared@@YAXXZ'],
+    strong: ['?own@@YAXXZ'],
+    needed: ['_memcpy', '?companion@@YAXXZ'],
+  });
 });
 
 test('an ltcg unit fails when a companion does not compile or the link generates no object', async (t) => {

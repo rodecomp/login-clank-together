@@ -178,6 +178,7 @@ export function analyzeCompiled({ compiled, annotations, roots, symbols, nameInd
         // hold, instruction offsets do not.
         if (c.ltcg) for (const p of listing.procs) p.insns = [];
         Object.assign(unit, compareObject({ obj, listing, file: c.file, annotations, symbols: read, nameIndex: names, pe, sizeAt, strict, symbolAt, selfcheck }));
+        if (c.ltcg) Object.assign(unit, ownDefinitions(unit, listing));
       } catch (e) {
         unit.errors.push({ file: c.file, message: `could not analyze compiler output: ${e.message}` });
       }
@@ -187,6 +188,19 @@ export function analyzeCompiled({ compiled, annotations, roots, symbols, nameInd
     results.push(unit);
   }
   return results;
+}
+
+/**
+ * The object of a link-time generated unit also holds the code of its /GL companions (compile.json
+ * `gl`). The unit defines only what its own plain compile lists; the rest it needs from them.
+ */
+export function ownDefinitions({ defined, strong, needed }, listing) {
+  const own = new Set(listing.procs.map((p) => p.symbol));
+  return {
+    defined: defined.filter((n) => own.has(n)),
+    strong: strong.filter((n) => own.has(n)),
+    needed: [...new Set([...needed, ...defined.filter((n) => !own.has(n))])],
+  };
 }
 
 function trimLog(log) {
