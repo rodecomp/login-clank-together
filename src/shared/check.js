@@ -174,6 +174,9 @@ export function analyzeCompiled({ compiled, annotations, roots, symbols, nameInd
       try {
         const obj = new CoffObject(fs.readFileSync(c.obj));
         const listing = parseListing(c.cod ? fs.readFileSync(c.cod, 'latin1') : '');
+        // The listing of a link-time generated unit is of its plain compile: names and source lines
+        // hold, instruction offsets do not.
+        if (c.ltcg) for (const p of listing.procs) p.insns = [];
         Object.assign(unit, compareObject({ obj, listing, file: c.file, annotations, symbols: read, nameIndex: names, pe, sizeAt, strict, symbolAt, selfcheck }));
       } catch (e) {
         unit.errors.push({ file: c.file, message: `could not analyze compiler output: ${e.message}` });

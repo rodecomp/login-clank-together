@@ -148,6 +148,62 @@ function clArgs({ cflags, includeDirs, src, out, toPath, roots, prelude = null, 
   return { key, compile, preprocess };
 }
 
+// The toolchain packages hold no runtime libraries, and under /FORCE the linker takes a missing
+// runtime function for a DLL import: the generated code then calls it through a pointer (FF 15), not
+// directly as a statically linked original does. These stand-ins are only there to be called.
+const LTCG_RUNTIME = `typedef decltype(sizeof 0) size_type;
+extern "C" void td_sink(const void*);
+extern "C" int __cdecl __stdio_common_vsscanf(unsigned __int64, const char* b, size_type, const char*, void*, char*) { td_sink(b); return 0; }
+void* __cdecl operator new(size_type n) { td_sink(&n); return 0; }
+void __cdecl operator delete(void* p, size_type) noexcept { td_sink(p); }
+namespace std {
+__declspec(noreturn) void __cdecl _Xlength_error(const char* s) { for (;;) td_sink(s); }
+__declspec(noreturn) void __cdecl _Xout_of_range(const char* s) { for (;;) td_sink(s); }
+}
+extern "C" __declspec(noreturn) void __cdecl __report_rangecheckfailure() { for (;;) td_sink(0); }
+extern "C" __declspec(noreturn) void __cdecl _invalid_parameter_noinfo_noreturn() { for (;;) td_sink(0); }
+`;
+
+/**
+ * The extra steps of a unit built with link-time code generation (compile.json `ltcg`): its code only
+ * exists once the linker generates it, and depends on the objects it is linked with. The unit is
+ * compiled again with /GL, its companions as they always are, and the linker writes the generated
+ * code as an ordinary object (/LTCGOUT) that replaces the unit's own. The plain compile before these
+ * steps still supplies the listing. Null for an ordinary unit.
+ *   steps  [{ tool: 'cl' | 'link', args }], in order
+ *   key    what they add to the unit's cache key
+ *   deps   files they read besides the unit's own (its dependencies, like its headers)
+ *   runtime  { file, text }: the runtime stand-ins' source, to write before the steps run
+ */
+export function ltcgPlan({ project, file, cflags, ltcg, out, toPath, roots, exists }) {
+  if (!ltcg) return null;
+  const own = unitSettings(project, file).toolchain;
+  const deps = [];
+  const key = ['ltcg'];
+  const steps = [file, ...ltcg].map((src, i) => {
+    const settings = i ? unitSettings(project, src) : { cflags, toolchain: own };
+    if (settings.toolchain !== own) throw new Error(`${file}: ltcg companion ${src} uses another toolchain`);
+    const prelude = unitPrelude(project, src, exists);
+    if (i) deps.push(src, ...(prelude ? [prelude] : []));
+    const args = [...settings.cflags.map((f) => fillPlaceholders(f, roots)), ...project.includeDirs.map((d) => `/I${toPath(d)}`),
+      ...(prelude ? [`/FI${toPath(prelude)}`] : []), '/showIncludes', '/Z7', ...(i ? [] : ['/GL'])];
+    key.push(...args, toPath(src));
+    return { tool: 'cl', args: [...args, `/Fo${toPath(`${out}.ltcg${i}.obj`)}`, toPath(src)] };
+  });
+  const runtime = { file: `${out}.ltcgrt.cpp`, text: LTCG_RUNTIME };
+  const runtimeFlags = ['/nologo', '/c', '/O1', '/MT', '/GS-'];
+  key.push(...runtimeFlags, LTCG_RUNTIME);
+  steps.push({ tool: 'cl', args: [...runtimeFlags, `/Fo${toPath(`${out}.ltcg${steps.length}.obj`)}`, toPath(runtime.file)] });
+  // Nothing runs the image: unresolved externals are expected (/FORCE). Folding or dropping
+  // functions would lose code to compare.
+  const link = ['/NOLOGO', '/LTCG', '/DLL', '/NOENTRY', '/NODEFAULTLIB', '/OPT:NOREF,NOICF', '/INCREMENTAL:NO', '/FORCE'];
+  key.push(...link);
+  steps.push({ tool: 'link', args: [...link, `/LTCGOUT:${toPath(out + '.iobj')}`, `/OUT:${toPath(out + '.dll')}`, ...steps.map((_, i) => toPath(`${out}.ltcg${i}.obj`))] });
+  return { steps, key, deps, runtime };
+}
+
+const linkerOf = (clPath) => clPath.replace(/cl\.exe$/i, 'link.exe');
+
 function fillEnv(env, roots) {
   return Object.fromEntries(Object.entries(env ?? {}).map(([k, v]) => [k, fillPlaceholders(v, roots)]));
 }
@@ -175,7 +231,7 @@ export async function compileUnits({ jobDir, units, project, runners, timeoutMs 
   const byToolchain = new Map();
   for (const file of units) {
     const settings = unitSettings(project, file);
-    const { toolchain, cflags, env, compiler } = settings;
+    const { toolchain, cflags, env, compiler, ltcg } = settings;
     let group = byToolchain.get(toolchain);
     if (!group) {
       group = { runner: resolveCompileRunner(runners, settings, file), compiler, list: [] };
@@ -183,7 +239,7 @@ export async function compileUnits({ jobDir, units, project, runners, timeoutMs 
     } else if (group.compiler !== compiler) {
       throw new Error(`${file}: conflicting compiler selections for toolchain "${toolchain}"`);
     }
-    group.list.push({ file, cflags, env, pre: preprocess(file) });
+    group.list.push({ file, cflags, env, ltcg, pre: preprocess(file) });
   }
   const results = [];
   for (const [toolchain, { runner, compiler, list }] of byToolchain) {
@@ -220,14 +276,14 @@ function containerDiagnostics(r, status, base, wantPre) {
 
 function clearOutputs(jobDir, file) {
   const base = path.join(jobDir, 'out', outputBase(file));
-  for (const suffix of ['.obj', '.cod', '.i', '.status', '.log']) fs.rmSync(base + suffix, { force: true });
+  for (const suffix of ['.obj', '.cod', '.i', '.iobj', '.status', '.log']) fs.rmSync(base + suffix, { force: true });
 }
 
-function collect(jobDir, file, log, { completed, timedOut, wantPre }) {
+function collect(jobDir, file, log, { completed, timedOut, wantPre, plan = null }) {
   const base = path.join(jobDir, 'out', outputBase(file));
   const exists = (p) => (fs.existsSync(p) ? p : null);
   const ok = completed && !timedOut && !!exists(base + '.obj') && (!wantPre || !!exists(base + '.i'));
-  return { file, ok, timedOut, obj: ok ? exists(base + '.obj') : null, cod: ok ? exists(base + '.cod') : null, pre: ok && wantPre ? exists(base + '.i') : null, log, includes: projectIncludes(log, jobDir) };
+  return { file, ok, timedOut, obj: ok ? exists(base + '.obj') : null, cod: ok ? exists(base + '.cod') : null, pre: ok && wantPre ? exists(base + '.i') : null, log, includes: [...new Set([...projectIncludes(log, jobDir), ...(plan?.deps ?? [])])], ...(plan && { ltcg: true }) };
 }
 
 /**
@@ -300,19 +356,22 @@ async function runDocker({ jobDir, list, project, toolchain, runner, named, time
     ...(named && { toolchain, compiler, tc: roots.tc, preprocessToStdout }) } : null;
   const todo = [];
   // One script per unit, run `jobs` at a time inside the container.
-  list.forEach(({ file, cflags, env, pre }, i) => {
+  list.forEach(({ file, cflags, env, ltcg, pre }, i) => {
     const out = `out/${outputBase(file)}`;
-    const prelude = unitPrelude(project, file, (rel) => fs.existsSync(path.join(jobDir, rel)));
+    const exists = (rel) => fs.existsSync(path.join(jobDir, rel));
+    const prelude = unitPrelude(project, file, exists);
+    const plan = ltcgPlan({ project, file, cflags, ltcg, out, toPath, roots, exists });
     const { key: keyArgs, compile, preprocess } = clArgs({ cflags, includeDirs: project.includeDirs, src: file, out, toPath, roots, prelude, preprocessToStdout });
     const filled = fillEnv(named ? { ...runner.env, ...env } : env, roots);
     clearOutputs(jobDir, file);
-    const key = cache ? cache.manifestKey({ runner, args: keyArgs, root: roots.src, env: filled, file, prelude, context }) : null;
+    const key = cache ? cache.manifestKey({ runner, args: [...keyArgs, ...(plan?.key ?? [])], root: roots.src, env: filled, file, prelude, context }) : null;
     const hit = key && cache.restore(key, path.join(jobDir, out), { wantPre: pre, root: roots.src });
     if (hit) {
-      results[i] = { ...collect(jobDir, file, hit.log, { completed: true, timedOut: false, wantPre: pre }), cached: true };
+      results[i] = { ...collect(jobDir, file, hit.log, { completed: true, timedOut: false, wantPre: pre, plan }), cached: true };
       return;
     }
-    todo.push({ i, file, pre, key });
+    if (plan) fs.writeFileSync(path.join(jobDir, plan.runtime.file), plan.runtime.text);
+    todo.push({ i, file, pre, key, plan });
     const log = shQuote(`/job/${out}.log`);
     const preLog = shQuote(`/job/${out}.pre.log`);
     const exports = Object.entries(filled).map(([k, v]) => {
@@ -321,12 +380,17 @@ async function runDocker({ jobDir, list, project, toolchain, runner, named, time
     });
     const status = shQuote(`/job/${out}.status`);
     const cl = (args) => `${compiler} ${args.map(shQuote).join(' ')}`;
+    // td_cl runs whatever TD_CL names, so the image's own wrapper also runs the linker beside cl.exe.
+    const linker = named ? `${shQuote(runner.wine ?? 'wine')} ${shQuote(linkerOf(runner.clPath))}` : 'TD_CL="${TD_CL%cl.exe}link.exe"; td_cl';
+    const ltcgLines = plan ? [...plan.steps.map(({ tool, args }) => `( ${tool === 'link' ? linker : compiler} ${args.map(shQuote).join(' ')} ) >> ${log} 2>&1 || { echo failed > ${status}; exit 1; }`),
+      `mv -f ${shQuote(`/job/${out}.iobj`)} ${shQuote(`/job/${out}.obj`)} 2>> ${log} || { echo failed > ${status}; exit 1; }`] : [];
     const preRedirect = preprocessToStdout ? `> ${shQuote(`/job/${out}.i`)} 2> ${preLog}` : `> ${preLog} 2>&1`;
     const unit = ['. /opt/td/env.sh', ...exports, `printf '%s\\n' ${shQuote(`== ${file}`)} > ${log}`,
       ...(pre
         ? [`${cl(preprocess)} ${preRedirect} &`, 'p=$!', `${cl(compile)} >> ${log} 2>&1; c=$?`, 'wait $p; q=$?',
           `[ $c -eq 0 ] || { echo failed > ${status}; exit 1; }`, `cat ${preLog} >> ${log}`, `[ $q -eq 0 ] || { echo failed > ${status}; exit 1; }`]
         : [`${cl(compile)} >> ${log} 2>&1 || { echo failed > ${status}; exit 1; }`]),
+      ...ltcgLines,
       `echo complete > ${status}`];
     fs.writeFileSync(path.join(jobDir, out + '.sh'), unit.join('\n') + '\n');
   });
@@ -369,12 +433,12 @@ async function runDocker({ jobDir, list, project, toolchain, runner, named, time
       const killed = await run(docker, ['kill', name]);
       if (killed.code !== 0) throw new Error(`could not cancel compiler container ${name}: ${killed.output}`);
     } });
-    for (const { i, file, pre, key } of todo) {
+    for (const { i, file, pre, key, plan } of todo) {
       const base = path.join(jobDir, 'out', outputBase(file));
       const status = fs.existsSync(base + '.status') ? fs.readFileSync(base + '.status', 'utf8').trim() : '';
       const timedOut = r.timedOut && status !== 'complete' && status !== 'failed';
       const log = (fs.existsSync(base + '.log') ? fs.readFileSync(base + '.log', 'utf8') : '') + (timedOut ? '\n[build timed out]' : '');
-      results[i] = collect(jobDir, file, log, { completed: status === 'complete', timedOut, wantPre: pre });
+      results[i] = collect(jobDir, file, log, { completed: status === 'complete', timedOut, wantPre: pre, plan });
       if (key && results[i].ok) cache.store(key, base, { includes: results[i].includes, log, hasPre: pre, root: roots.src, startedMs });
       if (!results[i].ok) results[i].log += containerDiagnostics(r, status, base, pre);
     }
@@ -404,21 +468,24 @@ async function runLocal({ jobDir, list, project, toolchain, runner, named, timeo
   const worker = async () => {
     while (next < list.length) {
       const i = next++;
-      const { file, cflags, env: unitEnv, pre: wantPre } = list[i];
+      const { file, cflags, env: unitEnv, ltcg, pre: wantPre } = list[i];
       const filled = fillEnv(unitEnv, roots);
       const env = { ...process.env, ...runnerEnv, ...filled };
       const out = `out/${outputBase(file)}`;
       const base = path.join(absJob, out);
-      const prelude = unitPrelude(project, file, (rel) => fs.existsSync(path.join(absJob, rel)));
+      const exists = (rel) => fs.existsSync(path.join(absJob, rel));
+      const prelude = unitPrelude(project, file, exists);
+      const plan = ltcgPlan({ project, file, cflags, ltcg, out, toPath, roots, exists });
       const { key: keyArgs, compile, preprocess } = clArgs({ cflags, includeDirs: project.includeDirs, src: file, out, toPath, roots, prelude, preprocessToStdout: runner.preprocessToStdout });
       const [cmd, pre] = runner.type === 'wine' ? [runner.wine ?? 'wine', [runner.clPath]] : [runner.clPath, []];
       clearOutputs(jobDir, file);
-      const key = cache.enabled ? cache.manifestKey({ runner, args: keyArgs, root: roots.src, env: filled, file, prelude, context }) : null;
+      const key = cache.enabled ? cache.manifestKey({ runner, args: [...keyArgs, ...(plan?.key ?? [])], root: roots.src, env: filled, file, prelude, context }) : null;
       const hit = key && cache.restore(key, base, { wantPre, root: roots.src });
       if (hit) {
-        results[i] = { ...collect(jobDir, file, hit.log, { completed: true, timedOut: false, wantPre }), cached: true };
+        results[i] = { ...collect(jobDir, file, hit.log, { completed: true, timedOut: false, wantPre, plan }), cached: true };
         continue;
       }
+      if (plan) fs.writeFileSync(path.join(absJob, plan.runtime.file), plan.runtime.text);
       const startedMs = Date.now();
       const step = async (args, stdoutFile) => {
         const release = await slot();
@@ -429,9 +496,27 @@ async function runLocal({ jobDir, list, project, toolchain, runner, named, timeo
         }
       };
       const [a, b] = await Promise.all([step(compile), wantPre ? step(preprocess, runner.preprocessToStdout ? base + '.i' : undefined) : { code: 0, output: '', timedOut: false }]);
-      const timedOut = a.timedOut || (a.code === 0 && b.timedOut);
-      const log = `== ${file}\n${a.output}${a.code === 0 ? b.output : ''}${timedOut ? '\n[build timed out]' : ''}`;
-      results[i] = collect(jobDir, file, log, { completed: a.code === 0 && b.code === 0, timedOut, wantPre });
+      let completed = a.code === 0 && b.code === 0;
+      let timedOut = a.timedOut || (a.code === 0 && b.timedOut);
+      let output = `${a.output}${a.code === 0 ? b.output : ''}`;
+      for (const { tool, args } of completed && plan ? plan.steps : []) {
+        const release = await slot();
+        let r;
+        try {
+          r = await (tool === 'link'
+            ? run(runner.type === 'wine' ? cmd : linkerOf(cmd), [...pre.map(linkerOf), ...args], { timeoutMs, env, cwd: absJob })
+            : run(cmd, [...pre, ...args], { timeoutMs, env, cwd: absJob }));
+        } finally {
+          release();
+        }
+        output += r.output;
+        timedOut = r.timedOut;
+        completed = r.code === 0 && !timedOut && (tool !== 'link' || fs.existsSync(base + '.iobj'));
+        if (!completed) break;
+        if (tool === 'link') fs.renameSync(base + '.iobj', base + '.obj');
+      }
+      const log = `== ${file}\n${output}${timedOut ? '\n[build timed out]' : ''}`;
+      results[i] = collect(jobDir, file, log, { completed, timedOut, wantPre, plan });
       if (key && results[i].ok) cache.store(key, base, { includes: results[i].includes, log, hasPre: wantPre, root: roots.src, startedMs });
     }
   };

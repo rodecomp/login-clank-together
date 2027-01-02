@@ -161,6 +161,51 @@ for (const mode of ['compile-timeout', 'pre-timeout', 'error', 'success']) {
   });
 }
 
+// A unit under compile.json `ltcg`: the stand-in linker writes what it was given, in order.
+function ltcgFixture(t, link) {
+  const { dir, project: base } = fixture(t);
+  const cl = path.join(dir, 'cl.exe');
+  const name = `const name = (a) => a.replaceAll('\\\\', '/').split('/').at(-1);
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const opt = (p) => args.find((a) => a.startsWith(p));
+`;
+  fs.writeFileSync(cl, `${name}
+if (args.includes('/P')) fs.writeFileSync('out/' + name(opt('/Fi')), 'pre');
+else {
+  if (name(args.at(-1)) === 'broken.cpp') process.exit(2);
+  fs.writeFileSync('out/' + name(opt('/Fo')), name(args.at(-1)) + (args.includes('/GL') ? ':GL' : ''));
+}
+`);
+  fs.writeFileSync(path.join(dir, 'link.exe'), name + link);
+  const project = { ...base, compile: { env: {}, shapes: [['/c']], units: { 'a.cpp': 0, 'b.cpp': 0, 'broken.cpp': 0 }, ltcg: { 'a.cpp': ['b.cpp'] } } };
+  const compile = async (units) => compileUnits({ jobDir: dir, units, project, timeoutMs: 60_000,
+    runners: { stub: { type: 'wine', wine: process.execPath, clPath: cl, cache: false, slots: false } } });
+  return { project, compile };
+}
+const writeIobj = `fs.writeFileSync('out/' + name(opt('/LTCGOUT:')), args.filter((a) => a.endsWith('.obj')).map((a) => fs.readFileSync('out/' + name(a), 'utf8')).join(','));`;
+
+test('an ltcg unit is judged by the object its link generates, and depends on its companions', async (t) => {
+  const { compile } = ltcgFixture(t, writeIobj);
+  const [a, b] = await compile(['a.cpp', 'b.cpp']);
+  assert.equal(a.ok, true, a.log);
+  assert.equal(fs.readFileSync(a.obj, 'utf8'), 'a.cpp:GL,b.cpp,a_cpp.ltcgrt.cpp');
+  assert.ok(a.includes.includes('b.cpp'), 'a changed companion compiles the unit again');
+  assert.equal(fs.readFileSync(b.obj, 'utf8'), 'b.cpp', 'the companion itself compiles as always');
+  assert.equal(b.ltcg, undefined);
+});
+
+test('an ltcg unit fails when a companion does not compile or the link generates no object', async (t) => {
+  const broken = ltcgFixture(t, writeIobj);
+  broken.project.compile.ltcg['a.cpp'] = ['broken.cpp'];
+  const silent = ltcgFixture(t, '');
+  for (const { compile } of [broken, silent]) {
+    const [a] = await compile(['a.cpp']);
+    assert.equal(a.ok, false);
+    assert.equal(a.obj, null, 'the plain object never stands in for the generated one');
+  }
+});
+
 // A container that dies before any unit script runs (a full disk, a missing image) leaves no
 // unit log: the failure must still say why.
 test('Docker failure without unit output reports the container exit code and output', { skip: process.platform === 'win32' }, async (t) => {

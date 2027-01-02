@@ -179,6 +179,13 @@ function readProjectFile(repoDir, file) {
 
 /** Compiler flags and toolchain for one translation unit. */
 export function unitSettings(project, file) {
+  const settings = commandSettings(project, file);
+  // compile.json `ltcg`: unit -> the units it is linked with for link-time code generation (build.js).
+  const ltcg = project.compile?.ltcg;
+  return ltcg && Object.hasOwn(ltcg, file) ? { ...settings, ltcg: ltcg[file] } : settings;
+}
+
+function commandSettings(project, file) {
   // A unit the build list does not have yet compiles the way it will once it is added (merge.js).
   const shape = project.compile?.units ? inferShape(project, file) : undefined;
   if (shape !== undefined && shape !== null) {
