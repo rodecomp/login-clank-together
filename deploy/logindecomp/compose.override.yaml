@@ -1,5 +1,5 @@
 services:
   web:
-    image: logindecomp/server:ltcg-gl-0abd861
+    image: logindecomp/server:ltcg-defs-66059ad
   worker:
-    image: logindecomp/server:ltcg-gl-0abd861
+    image: logindecomp/server:ltcg-defs-66059ad
